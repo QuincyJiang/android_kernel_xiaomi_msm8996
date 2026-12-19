@@ -1,17 +1,13 @@
 name: Build Mi MIX (lithium) Kernel
 
 on:
-  workflow_dispatch:
   push:
-    branches:
-      - lineage-24.0
-    paths:
-      - 'net/ipv4/tcp.c'
-      - '.github/workflows/build-lithium.yml'
+    branches: [ lineage-24.0 ]
+  workflow_dispatch:
 
 jobs:
   build:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout kernel source
         uses: actions/checkout@v4
@@ -21,33 +17,33 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            bc bison build-essential cpio flex libssl-dev libelf-dev \
-            python3 python-is-python3 git curl unzip zstd \
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential cpio curl flex \
             gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi \
-            clang lld llvm
+            git kmod libelf-dev libssl-dev lz4 python3 \
+            python-is-python3 tar xz-utils zlib1g-dev
 
-      - name: Configure kernel for Xiaomi Mi MIX (lithium)
+      - name: Download AOSP Clang 21 (clang-r563880c)
         run: |
-          make -j$(nproc) O=out ARCH=arm64 \
-            CC=clang LLVM=1 LLVM_IAS=0 \
-            CLANG_TRIPLE=aarch64-linux-gnu- \
-            CROSS_COMPILE=aarch64-linux-gnu- \
-            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
-            vendor/xiaomi/mi8996_defconfig vendor/xiaomi/lithium.config
+          mkdir -p "$HOME/clang-r563880c"
+          curl -fsSL "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/b5f16aee7b8af4c339972027e91e7e793c2e55d9/clang-r563880c.tar.gz" \
+            | tar -xz -C "$HOME/clang-r563880c"
+          "$HOME/clang-r563880c/bin/clang" --version
 
-      - name: Build Image.gz-dtb
+      - name: Configure and build kernel
         run: |
-          make -j$(nproc) O=out ARCH=arm64 \
-            CC=clang LLVM=1 LLVM_IAS=0 \
-            CLANG_TRIPLE=aarch64-linux-gnu- \
-            CROSS_COMPILE=aarch64-linux-gnu- \
-            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
-            Image.gz-dtb
+          export PATH="$HOME/clang-r563880c/bin:$PATH"
+          export ARCH=arm64
+          export SUBARCH=arm64
+          MAKE_ARGS="O=out ARCH=arm64 SUBARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi-"
+          make $MAKE_ARGS vendor/xiaomi/mi8996_defconfig
+          scripts/kconfig/merge_config.sh -m -O out out/.config arch/arm64/configs/vendor/xiaomi/lithium.config
+          make $MAKE_ARGS olddefconfig
+          make -j$(nproc) $MAKE_ARGS Image.gz-dtb
+          ls -lh out/arch/arm64/boot/Image.gz-dtb
 
-      - name: Upload kernel artifact
+      - name: Upload Image.gz-dtb artifact
         uses: actions/upload-artifact@v4
         with:
           name: lithium-kernel-Image.gz-dtb
           path: out/arch/arm64/boot/Image.gz-dtb
-          if-no-files-found: error
